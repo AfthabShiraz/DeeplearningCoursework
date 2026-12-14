@@ -7,14 +7,20 @@ from evaluate import median, report, plot
 from data import prepare, tokens
 from downloads import prepare_downloads
 from impact import impact
-from storage import csv, atomic
+from storage import csv, atomic, digest
 import pandas as pd
 
 
-def inputs(task, cfg, download=False, extract=False, cache=None):
+def inputs(task, cfg, download=False, extract=False, cache=None, source="hf"):
     # Keep original acquisition outside the energy reporting boundary.
     try:
-        prepare_downloads(allow_download=download, images=cache is None)
+        from hf_data import acquire
+
+        if source not in ("hf", "tsv"):
+            raise ValueError(source)
+        frame = acquire(task, download, cache is None) if source == "hf" else None
+        if source == "tsv":
+            prepare_downloads(allow_download=download, images=cache is None)
     except (Exception, KeyboardInterrupt) as exc:
         import json, time
 
@@ -52,7 +58,7 @@ def inputs(task, cfg, download=False, extract=False, cache=None):
         batch_size=64,
         reason="prepare or verify cached inputs",
     ) as row:
-        d = prepare(task, cache, extract, cfg["device"])
+        d = prepare(task, cache, extract, cfg["device"], frame)
         f = d["df"]
         train = f[f.split == "train"]
         row.update(
@@ -86,6 +92,8 @@ def inputs(task, cfg, download=False, extract=False, cache=None):
 
 
 def execute(d, part, cfg, models=None, seeds=(0, 1, 2), final=False):
+    if d.get("sample"):
+        raise ValueError("sample data cannot enter experiments")
     jobs = plan(part, models, seeds)
     if not jobs:
         raise ValueError("No matching experiments")
@@ -119,6 +127,19 @@ def execute(d, part, cfg, models=None, seeds=(0, 1, 2), final=False):
         processed=len(rows),
         reason="final reports",
     ):
+        import shutil, json
+        from data import pair_key, preprocessing
+
+        original = Path("results") / d["task"] / "dataset"
+        if original.exists():
+            expected = dict(
+                pairs=pair_key(d), source=d["source"], preprocessing=preprocessing(d)
+            )
+            if json.loads((original / "identity.json").read_text()) != expected:
+                raise ValueError("Stale data report. Reopen the matching inputs.")
+            shutil.copytree(original, root / "dataset")
+            for fig in original.parent.glob("*.png"):
+                shutil.copyfile(fig, root / fig.name)
         summary = report(part, rows, selected, root)
         atomic(root.parent / "current.txt", lambda f: f.write_text(root.name))
         summary.attrs["root"] = str(root)
@@ -128,7 +149,20 @@ def execute(d, part, cfg, models=None, seeds=(0, 1, 2), final=False):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument(
-        "action", choices=["preview", "prepare", "train", "final", "impact"]
+        "action",
+        choices=[
+            "preview",
+            "prepare",
+            "train",
+            "final",
+            "impact",
+            "sample",
+            "preflight",
+            "export",
+            "import",
+            "rebuild",
+            "evaluate-model",
+        ],
     )
     parser.add_argument("--part", choices=list(GRID), default="A")
     parser.add_argument("--device", default=device())
@@ -138,11 +172,49 @@ if __name__ == "__main__":
     parser.add_argument("--extract", action="store_true")
     parser.add_argument("--models", nargs="+")
     parser.add_argument("--seeds", type=int, nargs="+", default=[0, 1, 2])
+    parser.add_argument("--source", choices=["hf", "tsv"], default="hf")
+    parser.add_argument(
+        "--full", action="store_true", help="Allow full dataset preparation"
+    )
+    parser.add_argument("--parts", default="ABC")
+    parser.add_argument("--include-c", action="store_true")
+    parser.add_argument("--bundle", type=Path)
+    parser.add_argument("--model-file", type=Path)
+    parser.add_argument("--split", choices=["dev", "test"], default="dev")
+    parser.add_argument("--final-test", action="store_true")
     args = parser.parse_args()
+    if args.action == "sample" and (args.full or args.extract):
+        parser.error("Sample mode never prepares full inputs")
+    if args.action in ("prepare", "train", "final", "evaluate-model") and not args.full:
+        parser.error("Use --full to explicitly enable full preparation")
+    if args.action in ("import", "rebuild") and not args.bundle:
+        parser.error("--bundle is required")
+    if args.action == "evaluate-model" and (
+        not args.model_file or args.split == "test" and not args.final_test
+    ):
+        parser.error("Supply --model-file and use --final-test for test evaluation")
     from settings import ENERGY
 
     cfg = dict(ENERGY, device=args.device, retry=args.retry)
-    if args.action == "preview":
+    if args.action == "sample":
+        from hf_data import sample
+
+        print(pd.DataFrame(sample(args.download)))
+    elif args.action == "preflight":
+        from usage import preflight
+
+        print(preflight())
+    elif args.action == "export":
+        from handoff import export_bundle
+
+        export_bundle(args.parts, args.include_c)
+    elif args.action in ("import", "rebuild"):
+        from handoff import receive, rebuild
+
+        folder = receive(args.bundle)
+        if args.action == "rebuild":
+            print(rebuild(folder))
+    elif args.action == "preview":
         print(plan(args.part, args.models, args.seeds))
     elif args.action == "impact":
         print(impact())
@@ -153,8 +225,34 @@ if __name__ == "__main__":
             args.download,
             args.extract,
             args.cache,
+            args.source,
         )
-        if args.action != "prepare":
+        if args.action == "evaluate-model":
+            from handoff import single
+
+            with track(
+                "evaluation",
+                dict(cfg, device="cpu"),
+                part=args.part,
+                task=d["task"],
+                kind="final" if args.final_test else "exploratory",
+                reported=True,
+                reason="portable evaluation",
+                checkpoint_reused=True,
+                checkpoint_id=digest(args.model_file),
+                examples=int((d["df"].split == args.split).sum()),
+            ) as log:
+                metrics = single(
+                    args.model_file,
+                    d,
+                    args.split,
+                    args.final_test,
+                    part=args.part,
+                    log=log,
+                )
+                log["test" if args.split == "test" else "validation"] = metrics["macro"]
+                print(metrics)
+        elif args.action != "prepare":
             print(
                 execute(
                     d, args.part, cfg, args.models, args.seeds, args.action == "final"

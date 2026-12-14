@@ -3,7 +3,7 @@ from pathlib import Path
 import pandas as pd
 from models import Model
 from experiments import CONDITIONS, GRID
-from data import LABELS
+from data import LABELS, pair_key, preprocessing
 from storage import key, digest, load, save, csv
 from tracking import track, heartbeat, resolve
 import json, uuid
@@ -136,6 +136,8 @@ def completed(folder, d, part, name, seed):
 
 
 def run(d, part, name, seed, config, final=False, report_root=None):
+    if d.get("sample"):
+        raise ValueError("sample data cannot enter training or evaluation")
     if name not in GRID[part] or d["task"] != ("B" if part == "B" else "A"):
         raise ValueError("Wrong task or model")
     device = resolve(config["device"])
@@ -193,6 +195,10 @@ def run(d, part, name, seed, config, final=False, report_root=None):
             st = fit(d, name, seed, device, train, dev, conditions, n, log)
             st.update(
                 done=True,
+                vocab=d.get("vocab", {}),
+                source=d.get("source", "unknown"),
+                pairs=pair_key(d),
+                preprocessing=preprocessing(d),
                 identity=[part, name, seed, d["signature"], version],
                 attempt=log["id"],
                 config=meta,
@@ -210,7 +216,14 @@ def run(d, part, name, seed, config, final=False, report_root=None):
     if st["history"]:
         csv(pd.DataFrame(st["history"]), out / "history.csv")
     with track(
-        "evaluation", meta, validation=st["best"], epochs=0, examples=len(test)
+        "evaluation",
+        meta,
+        checkpoint_id=st.get("attempt", version),
+        reason="explicit final evaluation",
+        checkpoint_reused=True,
+        validation=st["best"],
+        epochs=0,
+        examples=len(test),
     ) as log:
         if name != "majority":
             model = Model(name, len(d["vocab"]) + 2, n).to(device)

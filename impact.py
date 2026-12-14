@@ -20,16 +20,16 @@ def waste(df):
     return numerator, denominator, numerator / denominator if denominator else None
 
 
-def impact():
+def impact(root=Path(".")):
     import uuid, tempfile
 
-    base = Path("results/environment")
+    base = root / "results/environment"
     base.mkdir(parents=True, exist_ok=True)
-    rows = [json.loads(p.read_text()) for p in Path("logs").glob("*.json")]
+    rows = [json.loads(p.read_text()) for p in (root / "logs").glob("*.json")]
     if not rows:
         return dict(ok=False, charts=[], message="No experiment records yet.")
     df = pd.DataFrame(rows).drop_duplicates("id")
-    csv(df, "logs/experiments.csv")
+    csv(df, root / "logs/experiments.csv")
     missing = {}
     for r in df.to_dict("records"):
         required = ["seconds", "kwh", "kg", "activity", "kind", "stage"]
@@ -44,7 +44,7 @@ def impact():
     with tempfile.TemporaryDirectory(dir=base) as tmp:
         stage = Path(tmp) / "report"
         stage.mkdir()
-        metrics = build(df, stage)
+        metrics = build(df, stage, root)
         status = dict(
             ok=True,
             folder=str(result),
@@ -56,7 +56,7 @@ def impact():
     return status
 
 
-def build(df, out):
+def build(df, out, root=Path(".")):
     df["model"] = df.model.fillna("shared") if "model" in df else "shared"
     for group in ["stage", "model", "kind"]:
         totals = df.groupby(group).agg(
@@ -99,14 +99,14 @@ def build(df, out):
         "kWh",
     )
     for part in "ABC":
-        current = Path("results") / part / "current.txt"
+        current = root / "results" / part / "current.txt"
         if not current.exists():
             continue
         path = current.parent / current.read_text().strip() / "runs.csv"
         if not path.exists():
             continue
         r = pd.read_csv(path)
-        perf = r[r.condition == "complete"].groupby("model").macro.mean()
+        perf = r.groupby("model").macro.mean()
         cost = (
             matched(df[df.part == part], r)
             .groupby("model")[["kwh", "kg"]]
@@ -114,11 +114,12 @@ def build(df, out):
             .join(perf)
             .dropna()
         )
-        if "fusion" not in cost.index:
+        baseline = "flags" if part == "C" else "fusion"
+        if baseline not in cost.index:
             continue
         cost["F1_per_kWh"] = cost.macro / cost.kwh.replace(0, float("nan"))
         cost["F1_per_kg"] = cost.macro / cost.kg.replace(0, float("nan"))
-        delta = cost - cost.loc["fusion"]
+        delta = cost - cost.loc[baseline]
         cost["dominated"] = (delta.kwh > 0) & (delta.macro <= 0)
         cost["kg_per_F1_point"] = delta.kg / (100 * delta.macro.where(delta.macro > 0))
         csv(cost.reset_index(), out / (part + ".csv"))

@@ -70,14 +70,46 @@ def extractor_id():
     )
 
 
-def prepare(task, cache=None, extract=False, device="cpu"):
-    df = read(task)
+def prepare(task, cache=None, extract=False, device="cpu", frame=None):
+    from hf_data import ROOT, REVISION, manifest
+
+    source = (
+        "QCRI/CrisisMMD@" + REVISION if frame is not None else "official agreed TSV"
+    )
+    before = read(task) if frame is None else frame
+    before = before.copy()
+    if "original_label" not in before:
+        before["original_label"] = before.label
+    df = before
     exclusions = Path("data/exclude.txt")
     if exclusions.exists():
         df = df[~df.image_id.isin(exclusions.read_text().splitlines())].reset_index(
             drop=True
         )
-    images = None if cache else image_paths(df.image)
+
+    def publish(d):
+        manifest(task, before, df, source)
+        import json
+        from storage import atomic
+
+        identity = dict(
+            pairs=pair_key(d), source=source, preprocessing=preprocessing(d)
+        )
+        atomic(
+            Path("results") / task / "dataset" / "identity.json",
+            lambda p: p.write_text(json.dumps(identity)),
+        )
+        return d
+
+    images = (
+        None
+        if cache
+        else (
+            [ROOT / name for name in df.image]
+            if frame is not None
+            else image_paths(df.image)
+        )
+    )
     signature = key(
         (
             [(str(f), f.stat().st_size, f.stat().st_mtime_ns) for f in images]
@@ -87,17 +119,13 @@ def prepare(task, cache=None, extract=False, device="cpu"):
         task,
         df.to_csv(index=False),
         digest(__file__),
-        (
-            digest(cache)
-            if cache
-            else (extractor_id(), Path("data/raw/.ready").read_text())
-        ),
+        (digest(cache) if cache else (extractor_id(), source)),
     )
     path = Path("cache") / task / signature
     snapshot = path / "inputs.pt"
     result = load(snapshot)
     if result is not None:
-        return dict(result, reused=True)
+        return publish(dict(result, reused=True))
     if cache:
         lookup = torch.load(cache, map_location="cpu", weights_only=True)
         features = torch.stack([lookup[i] for i in df.image_id]).float()
@@ -117,11 +145,15 @@ def prepare(task, cache=None, extract=False, device="cpu"):
         vocab=vocab,
         lengths=x.ne(0).sum(1),
         signature=signature,
+        source=source,
+        image_method=(
+            "supplied" if cache else "ResNet18 IMAGENET1K_V1 prescribed transforms"
+        ),
         task=task,
     )
     csv(df, path / "manifest.csv")
     save(snapshot, result)
-    return result
+    return publish(result)
 
 
 def extract_images(df, extract, device, images):
@@ -174,3 +206,31 @@ def image_paths(names):
         return matches[0]
 
     return [locate(s) for s in names]
+
+
+def pair_key(d):
+    fields = [
+        k
+        for k in ("tweet_id", "image_id", "split", "label", "image", "tweet_text")
+        if k in d["df"]
+    ]
+    return key(d["df"][fields].to_csv(index=False, lineterminator="\n"))
+
+
+def preprocessing(d):
+    import hashlib
+
+    method = d.get("image_method", "supplied")
+    result = dict(
+        tokens=64,
+        pad=0,
+        unknown=1,
+        tokenizer="lowercase words and punctuation",
+        image=method,
+        features=512,
+    )
+    if method == "supplied" and "v" in d:
+        result["cache_sha256"] = hashlib.sha256(
+            d["v"].detach().cpu().float().contiguous().numpy().tobytes()
+        ).hexdigest()
+    return result

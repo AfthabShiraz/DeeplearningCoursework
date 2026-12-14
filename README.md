@@ -17,53 +17,77 @@ python -m jupyter lab CrisisMMD.ipynb
 
 Tests use generated examples in temporary folders, mocked transfers and untrained forward passes. They never call the optimizer or fetch weights. Use the same Python environment for the notebook and CLI. Dependencies target the reviewed Python 3.13 environment. The original notebook's Python 3.9 kernel is too old.
 
-## First run
+## Safe checks
 
-1. Confirm the Moodle rules on AI use, the approved tracker, image exclusions and any supplied feature cache. Fill in settings.py **before model development** and restart the kernel after editing it. Run the controls cell with all switches off to see the plan.
-2. Set PARTS to "A", PREPARE to True and ALLOW_DOWNLOAD to True. Choose one image source below. Rerun controls, measurement and preparation. Keep PREPARE enabled on a fresh kernel to reopen inputs. Turn off downloads and extraction once prepared.
-3. When ready on suitable hardware, set RUN_TRAINING to True. Select MODELS = ["cnn"] and SEEDS = (0,) for one final configuration or use None and (0,1,2) for all. Re-run controls and the chosen part. Validation selects checkpoints. The preview lists majority once. Repeat for B and optionally C. Changing the part requires reopening its inputs.
-4. When all choices are frozen, turn training off, restore all models and seeds, and enable FINAL_EVALUATION. Run the final cell once per chosen part. Enable BUILD_IMPACT after resolving incomplete logs. Restore switches to False before sharing the notebook.
+Run `python workflow.py preflight` on the training computer to inspect packages, hardware, free space, output permissions and monitoring. These checks do not benchmark real training. On NVIDIA machines install `python -m pip install nvidia-ml-py` for optional NVML monitoring. The CPU sampler uses psutil. Check Moodle for the approved tracker, exclusions and AI policy.
 
-**Image sources**
+Use `python workflow.py sample --download` to fetch at most six pinned JPEGs, one per task and split. Use `python workflow.py sample` for cached samples only. In Jupyter enable SAMPLE_CHECK and DOWNLOAD_SAMPLES and leave the full controls off. The sample path decodes images and checks two/five logits with synthetic features. It cannot train or create assessed results.
 
-- A supplied trusted PyTorch dictionary mapping string image_id to a 512-element tensor can be used via CACHE = "data/features.pt". The notebook downloads only the agreed splits. If the supplied format differs, convert using its ID manifest first. Never assume row order. Obtain the raw images separately for qualitative review if needed.
-- Otherwise leave CACHE as None and enable RUN_FEATURE_EXTRACTION for the first preparation of each task. This downloads the raw archive if authorised and torchvision may fetch ImageNet weights. ResNet18 runs in eval mode with its prescribed transforms. Shards of 64 pairs are reused after interruption. Allow at least the brief's 10 GB estimate plus extra space for archives, extraction, dependencies and multiple checkpoint generations.
+## Data preparation
 
-The official [CrisisMMD site](https://crisisnlp.qcri.org/crisismmd) links are taken from the brief. The primary host failed DNS resolution during verification. [Pinned QCRI fallback](https://huggingface.co/datasets/QCRI/CrisisMMD/tree/10a5626ba112ab9c50369c473a2062bcf205d708) supplies images only. Six fresh sample downloads decoded successfully. The agreed split ZIP is mandatory. The alternative JSONs each have 13,608 training pairs. Matching equal event labels yielded 9,636 and 6,156, which differ from the required 9,601 and 6,126. No automatic relabelling or trimming is performed.
+The default source is [QCRI/CrisisMMD](https://huggingface.co/datasets/QCRI/CrisisMMD/tree/10a5626ba112ab9c50369c473a2062bcf205d708), following the lecturer’s clarification of 11 December 2026. **No agreed-label ZIP is required for this mode.** Use the existing train, dev (validation) and test JSON files with string IDs and exact image paths. No agreement filtering, resplitting or sampling in assessed mode. C1 shares A. Legacy TSV mode is available only via --source tsv. The old check_fallback.py is an optional historical comparison, never required by the new workflow.
 
-Run `python check_fallback.py` to audit the separate local diagnostic files in ~/Downloads/CrisisMMD-data-check/ or use --root to point to a folder with the seven *_final_data.tsv files, six {informative,humanitarian}_{train,dev,test}.json files and matching data_image paths. Use `python check_fallback.py --download` to fetch any missing annotation files and one sample image per split in a clean installation. These files are excluded from the submission. The audit is independent of assessed preparation.
+| Class | Training | Validation | Test |
+|---|---:|---:|---:|
+| A informative | 8,341 | 1,407 | 1,373 |
+| A not informative | 5,267 | 830 | 864 |
+| B affected individuals | 692 | 117 | 132 |
+| B infrastructure and utility damage | 2,039 | 273 | 338 |
+| B rescue, volunteering or donation | 2,323 | 353 | 340 |
+| B other relevant information | 3,294 | 605 | 578 |
+| B not humanitarian | 5,260 | 889 | 849 |
+| Each task before exclusions | 13,608 | 2,237 | 2,237 |
 
-During preparation all six TSVs and required images are checked. Stale split files are repaired from the archive. A staged repair preserves verified images and attempts local archive recovery before requesting missing files. Data acquisition errors go to acquisition/ outside the energy boundary. To use manual downloads place [CrisisMMD_v2.0.tar.gz](https://crisisnlp.qcri.org/data/crisismmd/CrisisMMD_v2.0.tar.gz) and [crisismmd_datasplit_agreed_label.zip](https://crisisnlp.qcri.org/data/crisismmd/crisismmd_datasplit_agreed_label.zip) in data/downloads/ unchanged. Leave ALLOW_DOWNLOAD off. Invalid archives must be moved aside before retrying. The loader expects one train/dev/test TSV per task with tweet_id, image_id, tweet_text, image and label. It stops on mismatched counts or label sets. Put only teaching-team exclusions in data/exclude.txt, one image ID per line. Record the reasons. Keep original files unchanged.
+A preserves the supplied binary labels. B maps injured_or_dead_people and missing_or_found_people to affected_individuals, and vehicle_damage to infrastructure_and_utility_damage. Keep other labels. Report the retained affected count and F1. Published scores use different splits.
+
+For a report, see results/PART/dataset/ for methods.txt, mapping.csv, counts.csv, pairs.csv, exclusions.csv and path_differences.csv. One pinned pair has a filename different from its image ID. Preserve the supplied path and verify exclusions with the team. Put any agreed exclusions in data/exclude.txt, one image ID per line, and reasons in data/exclusion_reasons.json as an ID-to-reason object. Keep these and identical manifests for each model in a task.
+
+## Full run on the training machine
+
+1. Fill in settings.py and check monitoring before development. Restart the kernel after edits. Select one part and switch off sample mode.
+2. Enable FULL_DATA, PREPARE and ALLOW_DOWNLOAD. Either set CACHE to a trusted PyTorch dictionary keyed by string image_id with 512-element features for the **Hugging Face pairs**, or enable RUN_FEATURE_EXTRACTION. With CACHE only the split JSON files are needed. Otherwise full preparation fetches JPEGs by path, may fetch torchvision weights and caches frozen ImageNet ResNet18 features in shards. Budget at least 10 GB plus dependencies and output space.
+3. Turn off download and extraction after preparation. Keep FULL_DATA and PREPARE on to reopen inputs. Select RUN_TRAINING only when ready. Choose MODELS and SEEDS or leave the full defaults. Repeat for each part. Training-only vocabulary and weights are fitted independently.
+4. Turn training off and use FINAL_EVALUATION only once choices are frozen with all seeds and models. Enable BUILD_IMPACT after resolving incomplete logs. Restore switches before sharing.
 
 ## Command line alternative
 
 Preview only with `python workflow.py preview --part A`. The commands below **do run** the full CPU workflow. Use only when ready. For auto-selection remove every `--device cpu` (CUDA, MPS, CPU in order). If a backend lacks a required operation, use CPU consistently for the comparison. Use the same device across restarts. With supplied features replace --extract with --cache data/features.pt and include the cache option on train and final commands too.
 
 ```sh
-python workflow.py prepare --part A --download --extract --device cpu
-python workflow.py prepare --part B --download --extract --device cpu
+python workflow.py prepare --full --part A --download --extract --device cpu
+python workflow.py prepare --full --part B --download --extract --device cpu
 for part in A B C; do
-    python workflow.py train --part "$part" --device cpu
+    python workflow.py train --full --part "$part" --device cpu
 done
 # Only after freezing all model choices
 for part in A B C; do
-    python workflow.py final --part "$part" --device cpu
+    python workflow.py final --full --part "$part" --device cpu
 done
 python workflow.py impact
 ```
 
-A single run uses `python workflow.py train --part A --models cnn --seeds 0 --device cpu`. Exclude C from the loops to omit the optional extension.
+A single run uses `python workflow.py train --full --part A --models cnn --seeds 0 --device cpu`. Exclude C from the loops to omit the optional extension.
 
 ## Restart after a failure
 
-Use a single writer. Completed seeds are reused automatically. An interrupted seed must restart at epoch one. Reopen the same project with PREPARE enabled, select just the intended part, model and seed and set RETRY and RUN_TRAINING to True. Reset them after use. The CLI equivalent for one seed is `python workflow.py train --part A --models cnn --seeds 0 --device cpu --retry`. Explicit retry is also needed if this project finds an incompatible run for that seed. Input data, code, device and PyTorch changes may invalidate prior versions. Keep a backup and only load trusted project files. Training progress lives in memory until completion. Epoch log entries are for measurement only.
+Use a single writer. Completed seeds are reused automatically. An interrupted seed must restart at epoch one. Reopen the same project with PREPARE enabled, select just the intended part, model and seed and set RETRY and RUN_TRAINING to True. Reset them after use. The CLI equivalent for one seed is `python workflow.py train --full --part A --models cnn --seeds 0 --device cpu --retry`. Explicit retry is also needed if this project finds an incompatible run for that seed. Input data, code, device and PyTorch changes may invalidate prior versions. Keep a backup and only load trusted project files. Training progress lives in memory until completion. Epoch log entries are for measurement only.
 
 - cache/ contains reusable image shards, paired manifests and task inputs including vocabulary, lengths, tokens and labels.
 - checkpoints/PART/MODEL/SEED/VERSION/best.pt stores the selected weights or majority class, validation score, configuration, history and identity. Preserve matching inputs and code. Select one checkpoint per compulsory task for submission.
 - results/PART/current.txt identifies the most recent successful final report folder. Inspect its summary, runs, literature comparison, review examples and class metrics. Model and seed subfolders contain probabilities, matrices and learning curves. Class indices follow data.LABELS. Matrices use the median validation seed. Majority has no seed variation. Part A comparisons.csv aligns tweet/image IDs and records the comparator. review.csv selects up to six cases with differing correctness. Every final pass evaluates afresh. Keep test results out of model selection.
-- Parts A and B start independently. Adam uses 0.001, batches of 64, patience 3, and 20 epochs maximum. B uses reciprocal training frequencies in weighted cross-entropy. C drops text with probability .15 or image with probability .15 during training. All C conditions use fixed masks generated with seed 2026.
+- Parts A and B start independently. Adam uses 0.001, batches of 64, patience 3, and 20 epochs maximum. B uses reciprocal training frequencies in weighted cross-entropy. C uses indicators (flags), dropout with indicators (drop) and dropout with zero indicator channels (no_flags), all with the same 706-wide input. The two dropout arms each drop text with probability .15 or image with probability .15 during training. All C conditions use fixed masks generated with seed 2026.
+
+## Transfer between group members
+
+**Sender.** Run `python workflow.py export --parts ABC` after final evaluation. Use AB for compulsory tasks only. Add --include-c for a selected C model. The ZIP in exports/ includes the latest task reports, all local attempt logs, predictions, histories, dataset manifests, selected validation-best learned weights, labels, vocabulary, preprocessing, versions and checksums. Use one project per study. Review missing entries before submission. Share privately with your group. CSVs include tweet text and IDs. No original images, Python environment, account credentials or automatic upload are required. Inspect custom log text for sensitive information.
+
+**Recipient.** Use the same code version. Run `python workflow.py import --bundle FILE.zip` to validate and import, or `python workflow.py rebuild --bundle FILE.zip` to import and recreate tables, confusion matrices, learning curves and impact outputs. Replace FILE.zip with the actual path. Each bundle has a separate imports/ folder. Repeated import reuses verified files. Rebuilt reports have their own rebuilt/ folder and do not modify sender files or aggregate duplicate imports. Read the missing field list if environmental output is blocked. No data download, training or model inference is needed. Checksums detect corruption, not provenance. Only use trusted group bundles.
+
+**Individual model.** For direct CPU inference, `from handoff import restore` then `model, spec = restore("imports/ID/models/A.pt")`. For a validation score on already prepared compatible inputs run `python workflow.py evaluate-model --full --part A --device cpu --model-file imports/ID/models/A.pt`. Replace ID with the actual import folder. Include --cache if used for preparation. Use --split test --final-test only for an explicitly authorised final evaluation. These single-model scores are separate from three-seed summaries. Portability checks use vocabulary, labels, source and content, independent of device or local timestamps.
 
 ## Environmental Impact of Model Development
+
+A background sampler records system CPU and selected NVIDIA GPU activity as fractions from 0 to 1, counts and intervals. Unsupported counters, including Apple GPU utilisation, remain unavailable with a reason. These include other processes and are not electrical measurements. No retrospective wattage conversion is performed. For a shared journal record supplementary runs with tracking.track.
 
 Each attempt starts with logs/ID.json. Preserve all logs, including failures. For a team tracker, record its version and per-attempt kwh, intensity (gCO₂e/kWh), source, method and kg in the corresponding JSON. Use the tracker around each distinct run. No specific tracker was named in the brief. The built-in estimate uses effective watts = CPU rated watts × utilisation + GPU rated watts × utilisation + RAM watts. Set watts, pue, intensity, source, ram_gb and assumptions in settings.py. Enter power_low and power_high as plausible multipliers on central power, and intensity_low and intensity_high in gCO₂e/kWh. Document the hardware and rationale. No generic carbon factor is assumed.
 

@@ -3,7 +3,7 @@ import torch
 GRID = {
     "A": ["majority", "cnn", "image", "fusion", "recurrent"],
     "B": ["cnn", "image", "fusion", "weighted"],
-    "C": ["fusion", "drop", "flags"],
+    "C": ["flags", "drop", "no_flags"],
 }
 CONDITIONS = ["complete", "text25", "text50", "image25", "image50"]
 

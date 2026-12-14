@@ -104,6 +104,10 @@ def track(stage, config, **details):
         atomic(path, lambda p: p.write_text(json.dumps(row, default=str)))
 
     persist()
+    from usage import Monitor
+
+    monitor = Monitor(device)
+    row["started"] = time.time()
     start = time.perf_counter()
     try:
         yield row
@@ -116,7 +120,9 @@ def track(stage, config, **details):
         row.update(status="failed", kind="failed", error=repr(e))
         raise
     finally:
+        row["ended"] = time.time()
         row["seconds"] = time.perf_counter() - start
+        monitor.stop(row)
         if row.get("watts") and row.get("intensity") is not None:
             row["kwh"] = row["seconds"] * row["watts"] * row.get("pue", 1) / 3600000
             row["kg"] = emissions(row["kwh"], row["intensity"])

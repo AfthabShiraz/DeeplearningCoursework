@@ -158,17 +158,23 @@ def test_offline(tmp_path, monkeypatch):
             z.writestr(f"task_humanitarian_text_img_{split}.tsv", "\n".join(rows))
     torch.save(cache, "features.pt")
     cfg = dict(device="cpu", watts=20, intensity=100)
-    d = inputs("A", cfg, cache="features.pt")
+    d = inputs("A", cfg, cache="features.pt", source="tsv")
     assert d["df"].tweet_id[0] == "000" and d["x"][2, 0] == 1
-    assert inputs("A", cfg, cache="features.pt")["signature"] == d["signature"]
+    assert (
+        inputs("A", cfg, cache="features.pt", source="tsv")["signature"]
+        == d["signature"]
+    )
     broken = next((tmp_path / "data/splits").glob("*informative*test*.tsv"))
     broken.write_text("bad")
-    assert inputs("A", cfg, cache="features.pt")["signature"] == d["signature"]
+    assert (
+        inputs("A", cfg, cache="features.pt", source="tsv")["signature"]
+        == d["signature"]
+    )
     assert "tweet_id" in broken.read_text()
     del cache["test1"]
     torch.save(cache, "features.pt")
     with pytest.raises(KeyError):
-        inputs("A", cfg, cache="features.pt")
+        inputs("A", cfg, cache="features.pt", source="tsv")
 
 
 def test_recover_missing_prediction(tmp_path, monkeypatch):

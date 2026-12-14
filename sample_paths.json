@@ -1,0 +1,38 @@
+[
+  {
+    "task": "A",
+    "split": "train",
+    "image_path": "data_image/california_wildfires/10_10_2017/917791291823591425_0.jpg",
+    "image_id": "917791291823591425_0"
+  },
+  {
+    "task": "A",
+    "split": "dev",
+    "image_path": "data_image/iraq_iran_earthquake/17_11_2017/931465546129989632_0.jpg",
+    "image_id": "931465546129989632_0"
+  },
+  {
+    "task": "A",
+    "split": "test",
+    "image_path": "data_image/srilanka_floods/23_6_2017/878185882431389696_0.jpg",
+    "image_id": "878185882431389696_0"
+  },
+  {
+    "task": "B",
+    "split": "train",
+    "image_path": "data_image/california_wildfires/10_10_2017/917791291823591425_1.jpg",
+    "image_id": "917791291823591425_1"
+  },
+  {
+    "task": "B",
+    "split": "dev",
+    "image_path": "data_image/hurricane_maria/1_10_2017/914509757070770176_0.jpg",
+    "image_id": "914509757070770176_0"
+  },
+  {
+    "task": "B",
+    "split": "test",
+    "image_path": "data_image/hurricane_harvey/8_9_2017/905952332923338752_0.jpg",
+    "image_id": "905952332923338752_0"
+  }
+]

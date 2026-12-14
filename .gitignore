@@ -30,3 +30,9 @@ venv/
 .DS_Store
 .vscode/
 .idea/
+
+# Local sample checks and group handoff
+/samples/
+/exports/
+/imports/
+/rebuilt/

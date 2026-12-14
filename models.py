@@ -41,7 +41,7 @@ class Model(nn.Module):
     def __init__(self, name, n, classes):
         super().__init__()
         self.name = name
-        self.flags = name in ("flags", "drop")
+        self.flags = name in ("flags", "drop", "no_flags")
         if name != "image":
             self.encoder = (BiLSTM if name in ("lstm", "recurrent") else TextCNN)(n)
         width = {"cnn": 192, "lstm": 192, "image": 512}.get(
@@ -59,11 +59,13 @@ class Model(nn.Module):
             return self.head(t)
         if available is None:
             available = v.new_ones(len(x), 2)
-            if self.training and self.name == "drop":
+            if self.training and self.name in ("drop", "no_flags"):
                 u = torch.rand(len(x), device=v.device)
                 available[u < 0.15, 0] = 0
                 available[(u >= 0.15) & (u < 0.30), 1] = 0
         parts = [t * available[:, :1], v * available[:, 1:]]
         if self.flags:
-            parts.append(available)
+            parts.append(
+                torch.zeros_like(available) if self.name == "no_flags" else available
+            )
         return self.head(torch.cat(parts, 1))
