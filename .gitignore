@@ -1,0 +1,32 @@
+# Local datasets and experiment outputs
+/data/
+/CrisisMMD-data-check/
+/acquisition/
+/cache/
+/checkpoints/
+/logs/
+/results/
+*.pt
+*.pth
+*.ckpt
+*.safetensors
+*.zip
+*.tar.gz
+
+# Python, Jupyter and tests
+__pycache__/
+*.py[cod]
+.ipynb_checkpoints/
+.pytest_cache/
+.coverage
+htmlcov/
+.venv/
+venv/
+
+# Local configuration and editor files
+.env
+.env.*
+!.env.example
+.DS_Store
+.vscode/
+.idea/
