@@ -19,7 +19,8 @@ def atomic(path, writer):
     temp = path.with_name(uuid.uuid4().hex + path.suffix)
     try:
         writer(temp)
-        with temp.open("rb") as f:
+        # Some platforms require write access for fsync. Preserve the contents.
+        with temp.open("r+b") as f:
             os.fsync(f.fileno())
         temp.replace(path)
     finally:
