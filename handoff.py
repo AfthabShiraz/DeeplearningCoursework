@@ -128,6 +128,10 @@ def copy_reports(src, dest):
             shutil.copyfile(p, out)
 
 
+from tracking import artifact, current
+
+
+@artifact("export results")
 def export_bundle(parts="ABC", include_c=False):
     from usage import preflight
 
@@ -138,6 +142,8 @@ def export_bundle(parts="ABC", include_c=False):
     meta = dict(
         schema=1,
         code=source_key(),
+        cutoff=current()["started"],
+        activity_id=current()["id"],
         environment=preflight(),
         parts={},
         missing=[],
@@ -146,6 +152,8 @@ def export_bundle(parts="ABC", include_c=False):
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
         for p in Path("logs").glob("*.json"):
+            if p.stem == current()["id"]:
+                continue
             row = json.loads(p.read_text())
             if row["id"] != p.stem:
                 raise ValueError(f"Conflicting log ID {p}")
@@ -310,6 +318,7 @@ def receive(archive):
         return target
 
 
+@artifact("recipient report rebuild", Path("rebuilt/activity"))
 def rebuild(bundle):
     """Regenerate from CSV predictions only. Never load model files here."""
     bundle = Path(bundle)

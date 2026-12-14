@@ -45,7 +45,7 @@ For a report, see results/PART/dataset/ for methods.txt, mapping.csv, counts.csv
 ## Full run on the training machine
 
 1. Fill in settings.py and check monitoring before development. Restart the kernel after edits. Select one part and switch off sample mode.
-2. Enable FULL_DATA, PREPARE and ALLOW_DOWNLOAD. Either set CACHE to a trusted PyTorch dictionary keyed by string image_id with 512-element features for the **Hugging Face pairs**, or enable RUN_FEATURE_EXTRACTION. With CACHE only the split JSON files are needed. Otherwise full preparation fetches JPEGs by path, may fetch torchvision weights and caches frozen ImageNet ResNet18 features in shards. Budget at least 10 GB plus dependencies and output space.
+2. Enable FULL_DATA, PREPARE and ALLOW_DOWNLOAD. Either set CACHE to a trusted PyTorch dictionary keyed by string image_id with 512-element features for the **Hugging Face pairs**, or enable RUN_FEATURE_EXTRACTION. With CACHE only the split JSON files are needed. Otherwise full preparation fetches JPEGs by path, may fetch torchvision weights and caches frozen ImageNet ResNet18 features in a shared SQLite database. Budget at least 10 GB plus dependencies and output space.
 3. Turn off download and extraction after preparation. Keep FULL_DATA and PREPARE on to reopen inputs. Select RUN_TRAINING only when ready. Choose MODELS and SEEDS or leave the full defaults. Repeat for each part. Training-only vocabulary and weights are fitted independently.
 4. Turn training off and use FINAL_EVALUATION only once choices are frozen with all seeds and models. Enable BUILD_IMPACT after resolving incomplete logs. Restore switches before sharing.
 
@@ -70,9 +70,13 @@ A single run uses `python workflow.py train --full --part A --models cnn --seeds
 
 ## Restart after a failure
 
+A and B can list the same images in different orders. Each task retains its own ordered rows, labels, vocabulary and splits. C uses A's inputs. The cache at `cache/images/shared.sqlite3` identifies each 512-vector by the SHA-256 digest of the image bytes and the encoder version. Only missing vectors are encoded. Completed batches of up to 64 survive interruptions. Compatible complete legacy task snapshots can seed the database. Keep old partial shards as backups.
+
+On reopening, unchanged paths with matching sizes and nanosecond modification times skip JPEG validation. Set `VERIFY_ALL = True` or use `python workflow.py prepare --full --part A --verify-all` after a restore or if damage is suspected. This rechecks retained images even when file metadata matches. Enable downloads for repairs and extraction for missing vectors. Supplied features bypass JPEG checks.
+
 Use a single writer. Completed seeds are reused automatically. An interrupted seed must restart at epoch one. Reopen the same project with PREPARE enabled, select just the intended part, model and seed and set RETRY and RUN_TRAINING to True. Reset them after use. The CLI equivalent for one seed is `python workflow.py train --full --part A --models cnn --seeds 0 --device cpu --retry`. Explicit retry is also needed if this project finds an incompatible run for that seed. Input data, code, device and PyTorch changes may invalidate prior versions. Keep a backup and only load trusted project files. Training progress lives in memory until completion. Epoch log entries are for measurement only.
 
-- cache/ contains reusable image shards, paired manifests and task inputs including vocabulary, lengths, tokens and labels.
+- cache/ contains the shared image database, paired manifests and task inputs including vocabulary, lengths, tokens and labels.
 - checkpoints/PART/MODEL/SEED/VERSION/best.pt stores the selected weights or majority class, validation score, configuration, history and identity. Preserve matching inputs and code. Select one checkpoint per compulsory task for submission.
 - results/PART/current.txt identifies the most recent successful final report folder. Inspect its summary, runs, literature comparison, review examples and class metrics. Model and seed subfolders contain probabilities, matrices and learning curves. Class indices follow data.LABELS. Matrices use the median validation seed. Majority has no seed variation. Part A comparisons.csv aligns tweet/image IDs and records the comparator. review.csv selects up to six cases with differing correctness. Every final pass evaluates afresh. Keep test results out of model selection.
 - Parts A and B start independently. Adam uses 0.001, batches of 64, patience 3, and 20 epochs maximum. B uses reciprocal training frequencies in weighted cross-entropy. C uses indicators (flags), dropout with indicators (drop) and dropout with zero indicator channels (no_flags), all with the same 706-wide input. The two dropout arms each drop text with probability .15 or image with probability .15 during training. All C conditions use fixed masks generated with seed 2026.
@@ -88,6 +92,12 @@ Use a single writer. Completed seeds are reused automatically. An interrupted se
 ## Environmental Impact of Model Development
 
 A background sampler records system CPU and selected NVIDIA GPU activity as fractions from 0 to 1, counts and intervals. Unsupported counters, including Apple GPU utilisation, remain unavailable with a reason. These include other processes and are not electrical measurements. No retrospective wattage conversion is performed. For a shared journal record supplementary runs with tracking.track.
+
+Local verification and preparation are timed separately. Original dataset transfers pause timing and utilisation sampling. Preparation includes any initial torchvision weight setup. Inspect `images_verified`, `verification_hits`, `images_repaired`, `features_encoded` and `features_reused` in JSON. Repairs are included in verified counts and imported vectors are included in reuse. Reusing a vector counts only the work of loading it.
+
+Sample previews are unlogged by default. For a real development check enable RECORD_SAMPLE_DEBUG or run `python workflow.py sample --record-debug`. For independent notebook work use, for example, `with track("development", CFG, kind="debug", reason="review exclusions"):` around the relevant code. Nested operations share the outer timer. Run automated tests separately.
+
+Environmental reports and exports record a cutoff and activity ID. Their own generation cost stays in the local log for the next snapshot. Fill in missing measurements before aggregating again. Recipient rebuilds record their own time in `rebuilt/activity/`, separately from the sender's logs. Account for these separately in the group report.
 
 Each attempt starts with logs/ID.json. Preserve all logs, including failures. For a team tracker, record its version and per-attempt kwh, intensity (gCO₂e/kWh), source, method and kg in the corresponding JSON. Use the tracker around each distinct run. No specific tracker was named in the brief. The built-in estimate uses effective watts = CPU rated watts × utilisation + GPU rated watts × utilisation + RAM watts. Set watts, pue, intensity, source, ram_gb and assumptions in settings.py. Enter power_low and power_high as plausible multipliers on central power, and intensity_low and intensity_high in gCO₂e/kWh. Document the hardware and rationale. No generic carbon factor is assumed.
 

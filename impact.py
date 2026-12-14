@@ -21,13 +21,25 @@ def waste(df):
 
 
 def impact(root=Path(".")):
+    from tracking import artifact, current
+
+    paths = [
+        p
+        for p in (root / "logs").glob("*.json")
+        if not current() or p.stem != current()["id"]
+    ]
+    if not paths:
+        return dict(ok=False, charts=[], message="No experiment records yet.")
+    with artifact("environmental report", root / "logs") as event:
+        return _snapshot(root, paths, event)
+
+
+def _snapshot(root, paths, event):
     import uuid, tempfile
 
     base = root / "results/environment"
     base.mkdir(parents=True, exist_ok=True)
-    rows = [json.loads(p.read_text()) for p in (root / "logs").glob("*.json")]
-    if not rows:
-        return dict(ok=False, charts=[], message="No experiment records yet.")
+    rows = [json.loads(p.read_text()) for p in paths]
     df = pd.DataFrame(rows).drop_duplicates("id")
     csv(df, root / "logs/experiments.csv")
     missing = {}
@@ -39,7 +51,13 @@ def impact(root=Path(".")):
         if fields:
             missing[r["id"]] = fields
     if missing:
-        return dict(ok=False, charts=[], missing=missing)
+        return dict(
+            ok=False,
+            charts=[],
+            missing=missing,
+            activity_id=event["id"],
+            cutoff=event["started"],
+        )
     result = base / uuid.uuid4().hex
     with tempfile.TemporaryDirectory(dir=base) as tmp:
         stage = Path(tmp) / "report"
@@ -47,6 +65,8 @@ def impact(root=Path(".")):
         metrics = build(df, stage, root)
         status = dict(
             ok=True,
+            activity_id=event["id"],
+            cutoff=event["started"],
             folder=str(result),
             charts=[str(result / p.name) for p in sorted(stage.glob("*.png"))],
             **metrics

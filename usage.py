@@ -47,6 +47,8 @@ def ticks():
 
 class Monitor:
     def __init__(self, device, interval=1.0):
+        self.lock = threading.Lock()
+        self.paused = False
         self.delay = interval
         self.event = threading.Event()
         self.cpu, self.gpu = Average(), Average()
@@ -63,7 +65,22 @@ class Monitor:
 
     def loop(self):
         while not self.event.wait(self.delay):
+            with self.lock:
+                if not self.paused:
+                    self.sample()
+
+    def pause(self):
+        with self.lock:
             self.sample()
+            self.paused = True
+
+    def resume(self):
+        with self.lock:
+            self.previous = None
+            if hasattr(self, "last"):
+                del self.last
+            self.sample()
+            self.paused = False
 
     def sample(self):
         now = time.monotonic()

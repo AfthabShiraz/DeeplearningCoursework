@@ -4,7 +4,6 @@ import json, shutil
 from pathlib import Path
 import pandas as pd
 import requests, torch
-from tqdm.auto import tqdm
 from data import LABELS, SPLITS, encode
 from downloads import remote_image, checked_image, HF, REVISION
 from storage import atomic, csv, key
@@ -75,9 +74,12 @@ def read_hf(task, root=ROOT, download=False):
                 raise FileNotFoundError(
                     f"{file} missing. Full setup needs explicit download permission."
                 )
-            response = requests.get(HF + relative, timeout=90)
-            response.raise_for_status()
-            atomic(file, lambda t: t.write_bytes(response.content))
+            from tracking import excluded_transfer
+
+            with excluded_transfer():
+                response = requests.get(HF + relative, timeout=90)
+                response.raise_for_status()
+                atomic(file, lambda t: t.write_bytes(response.content))
         splits[split] = json.loads(file.read_text(encoding="utf8"), parse_int=str)
     df = parse(task, splits)
     for split, expected in zip(SPLITS, EXPECTED[task]):
@@ -87,24 +89,36 @@ def read_hf(task, root=ROOT, download=False):
     return df
 
 
-def acquire(task, download=False, images=True):
+def acquire(
+    task,
+    download=False,
+    images=True,
+    *,
+    stats=None,
+    full_verify=False,
+    return_hashes=False,
+):
     df = read_hf(task, download=download)
     excluded = Path("data/exclude.txt")
     skip = set(excluded.read_text().splitlines()) if excluded.exists() else set()
     if images:
         names = df.loc[~df.image_id.isin(skip), "image"].unique()
-        for name in tqdm(names, desc="Checking Hugging Face images"):
-            file = ROOT / name
-            if file.exists() and checked_image(file):
-                continue
-            if not download:
-                raise FileNotFoundError(
-                    f"Missing or invalid {file}. Enable full download to repair."
-                )
+        from image_cache import verify
+
+        def repair(file):
             if shutil.disk_usage(ROOT).free < 500_000_000:
                 raise OSError("Insufficient free disk space")
-            remote_image(name, file)
-    return df
+            remote_image(file.relative_to(ROOT).as_posix(), file)
+
+        hashes = verify(
+            (ROOT / name for name in names),
+            stats=stats,
+            full=full_verify,
+            repair=repair if download else None,
+        )
+    else:
+        hashes = None
+    return (df, hashes) if return_hashes else df
 
 
 def manifest(task, before, after, source):
@@ -159,7 +173,25 @@ def manifest(task, before, after, source):
 SAMPLES = json.loads(Path(__file__).with_name("sample_paths.json").read_text())
 
 
-def sample(download=False):
+def sample(download=False, record_debug=False):
+    if record_debug:
+        from tracking import track
+        from settings import ENERGY
+
+        with track(
+            "development",
+            dict(ENERGY, device="cpu"),
+            activity="sample",
+            kind="debug",
+            reason="sample development check",
+        ) as row:
+            result = _sample(download)
+            row["processed"] = len(result)
+            return result
+    return _sample(download)
+
+
+def _sample(download):
     from models import Model
 
     results = []
@@ -172,7 +204,7 @@ def sample(download=False):
             if not download:
                 raise FileNotFoundError(f"{dest} missing. Use sample --download")
             remote_image(name, dest)
-        if not checked_image(dest) or Path(name).stem != item["image_id"]:
+        if Path(name).stem != item["image_id"]:
             raise ValueError(name)
         x = torch.tensor([encode("sample tweet", {})])
         with torch.inference_mode():

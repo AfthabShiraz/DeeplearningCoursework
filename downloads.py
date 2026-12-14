@@ -24,6 +24,10 @@ def unpack(p, out):
                     a.extract(member, out, filter="data")
 
 
+from tracking import excluded_transfer
+
+
+@excluded_transfer()
 def fetch(p):
     tmp = p.with_suffix(".part")
     tag = p.with_suffix(".etag")
@@ -83,7 +87,9 @@ def remote_image(name, out):
         raise ValueError(name)
 
     def transfer(tmp):
-        with requests.get(HF + quote(name), timeout=45, stream=True) as response:
+        with excluded_transfer(), requests.get(
+            HF + quote(name), timeout=45, stream=True
+        ) as response:
             response.raise_for_status()
             with tmp.open("wb") as dest:
                 for chunk in response.iter_content(1024 * 128):
@@ -148,7 +154,7 @@ def ensure_splits(root, allow):
         ) from e
 
 
-def verified_images(root, names):
+def verified_images(root, names, *, full=False, known=None, stats=None):
     """Verify new or changed images. Fast-path only previously decoded files."""
     found = {}
     try:
@@ -157,6 +163,10 @@ def verified_images(root, names):
         old = {}
     if not isinstance(old, dict):
         old = {}
+    if full:
+        old = {}
+    if known is not None:
+        old = known
     for p in root.rglob("*"):
         if p.suffix.lower() in (".jpg", ".jpeg", ".png") and p.is_file():
             found.setdefault(p.name, []).append(p)
@@ -173,7 +183,10 @@ def verified_images(root, names):
             continue
         p = paths[0]
         stamp = [str(p.relative_to(root)), p.stat().st_size, p.stat().st_mtime_ns]
-        if old.get(name) == stamp or checked_image(p):
+        hit = old.get(name) == stamp
+        if hit or checked_image(p):
+            if stats is not None:
+                stats["verification_hits" if hit else "images_verified"] += 1
             good[name] = stamp
     return good
 
@@ -186,7 +199,9 @@ def stage_links(source, manifest, stage):
             os.link(source / stamp[0], target)
 
 
-def prepare_downloads(root=Path("data"), allow_download=False, images=True):
+def prepare_downloads(
+    root=Path("data"), allow_download=False, images=True, *, stats=None, full=False
+):
     root = Path(root)
     (root / "downloads").mkdir(parents=True, exist_ok=True)
     names = ensure_splits(root, allow_download)
@@ -204,7 +219,11 @@ def prepare_downloads(root=Path("data"), allow_download=False, images=True):
     if not names or any(Path(s).is_absolute() or ".." in Path(s).parts for s in names):
         raise ValueError("Invalid image paths")
     out = root / "raw"
-    good = verified_images(out, names)
+    stats = {} if stats is None else stats
+    stats.update(
+        processed=len(names), images_verified=0, verification_hits=0, images_repaired=0
+    )
+    good = verified_images(out, names, full=full, stats=stats)
     if len(good) == len(names):
         text = json.dumps(good, sort_keys=True)
         if not (out / ".ready").exists() or (out / ".ready").read_text() != text:
@@ -214,7 +233,13 @@ def prepare_downloads(root=Path("data"), allow_download=False, images=True):
     staged = root / "raw-in-progress"
     staged.mkdir(exist_ok=True)
     stage_links(out, good, staged)
-    needed = names - set(verified_images(staged, names))
+    links = {
+        name: [name, *stamp[1:]]
+        for name, stamp in good.items()
+        if (staged / name).samefile(out / stamp[0])
+    }
+    known = verified_images(staged, names, known=links)
+    needed = names - set(known)
     if needed and not archive.exists() and allow_download and not good:
         if shutil.disk_usage(root).free < 5_000_000_000:
             raise OSError("Free at least 5 GB for image preparation")
@@ -226,10 +251,11 @@ def prepare_downloads(root=Path("data"), allow_download=False, images=True):
         try:
             with tempfile.TemporaryDirectory(dir=root) as tmp:
                 unpack(archive, Path(tmp))
-                source = verified_images(Path(tmp), needed)
+                source = verified_images(Path(tmp), needed, full=True)
                 for name, stamp in source.items():
                     src = Path(tmp) / stamp[0]
                     atomic(staged / name, lambda p: os.link(src, p))
+                    known[name] = [name, *stamp[1:]]
                 needed -= set(source)
         except (tarfile.TarError, EOFError, ValueError):
             if not allow_download:
@@ -243,7 +269,11 @@ def prepare_downloads(root=Path("data"), allow_download=False, images=True):
         if shutil.disk_usage(root).free < 500_000_000:
             raise OSError("Insufficient free space")
         remote_image(name, staged / name)
-    manifest = verified_images(staged, names)
+        info = (staged / name).stat()
+        known[name] = [name, info.st_size, info.st_mtime_ns]
+    manifest = verified_images(staged, names, known=known)
+    stats["images_repaired"] = len(names) - len(good)
+    stats["images_verified"] += stats["images_repaired"]
     if len(manifest) != len(names):
         raise ValueError("Image validation failed")
     (staged / ".ready").write_text(json.dumps(manifest, sort_keys=True))

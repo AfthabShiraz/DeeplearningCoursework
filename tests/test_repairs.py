@@ -98,6 +98,10 @@ def test_waste_ratio():
 
 
 def test_current_report(local, monkeypatch):
+    from settings import ENERGY
+
+    monkeypatch.setitem(ENERGY, "watts", 100)
+    monkeypatch.setitem(ENERGY, "intensity", 200)
     import impact
 
     assert impact.impact()["charts"] == []

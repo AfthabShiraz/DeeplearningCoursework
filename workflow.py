@@ -11,16 +11,43 @@ from storage import csv, atomic, digest
 import pandas as pd
 
 
-def inputs(task, cfg, download=False, extract=False, cache=None, source="hf"):
-    # Keep original acquisition outside the energy reporting boundary.
+def inputs(
+    task, cfg, download=False, extract=False, cache=None, source="hf", full_verify=False
+):
+    frame = verified = None
     try:
         from hf_data import acquire
 
         if source not in ("hf", "tsv"):
             raise ValueError(source)
-        frame = acquire(task, download, cache is None) if source == "hf" else None
-        if source == "tsv":
-            prepare_downloads(allow_download=download, images=cache is None)
+        with track(
+            "development",
+            dict(cfg, device="cpu"),
+            activity="verification",
+            reason="full integrity check" if full_verify else "check local inputs",
+            task=task,
+            part=task,
+            kind="exploratory",
+            reported=True,
+            fraction=1,
+        ) as event:
+            if source == "hf":
+                frame, verified = acquire(
+                    task,
+                    download,
+                    cache is None,
+                    stats=event,
+                    full_verify=full_verify,
+                    return_hashes=True,
+                )
+                event["processed"] = len(frame)
+            else:
+                prepare_downloads(
+                    allow_download=download,
+                    images=cache is None,
+                    full=full_verify,
+                    stats=event,
+                )
     except (Exception, KeyboardInterrupt) as exc:
         import json, time
 
@@ -37,7 +64,7 @@ def inputs(task, cfg, download=False, extract=False, cache=None, source="hf"):
                             if isinstance(exc, KeyboardInterrupt)
                             else "failed"
                         ),
-                        excluded="original data acquisition",
+                        excluded="original transfers only",
                     )
                 )
             ),
@@ -58,11 +85,23 @@ def inputs(task, cfg, download=False, extract=False, cache=None, source="hf"):
         batch_size=64,
         reason="prepare or verify cached inputs",
     ) as row:
-        d = prepare(task, cache, extract, cfg["device"], frame)
+        d = prepare(
+            task,
+            cache,
+            extract,
+            cfg["device"],
+            frame,
+            verified=verified,
+            stats=row,
+            full_verify=full_verify,
+            prevalidated=source == "tsv",
+        )
         f = d["df"]
         train = f[f.split == "train"]
         row.update(
-            cache=d.get("reused", False) or bool(cache),
+            cache=d.get("reused", False)
+            or bool(cache)
+            or bool(row.get("features_reused")),
             examples=len(train),
             processed=len(f),
             fraction=1,
@@ -168,6 +207,8 @@ if __name__ == "__main__":
     parser.add_argument("--device", default=device())
     parser.add_argument("--cache")
     parser.add_argument("--retry", action="store_true")
+    parser.add_argument("--verify-all", action="store_true")
+    parser.add_argument("--record-debug", action="store_true")
     parser.add_argument("--download", action="store_true")
     parser.add_argument("--extract", action="store_true")
     parser.add_argument("--models", nargs="+")
@@ -199,7 +240,7 @@ if __name__ == "__main__":
     if args.action == "sample":
         from hf_data import sample
 
-        print(pd.DataFrame(sample(args.download)))
+        print(pd.DataFrame(sample(args.download, args.record_debug)))
     elif args.action == "preflight":
         from usage import preflight
 
@@ -226,6 +267,7 @@ if __name__ == "__main__":
             args.extract,
             args.cache,
             args.source,
+            full_verify=args.verify_all,
         )
         if args.action == "evaluate-model":
             from handoff import single

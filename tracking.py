@@ -4,6 +4,46 @@ from pathlib import Path
 from storage import atomic
 
 
+from contextvars import ContextVar
+
+_active = ContextVar("active", default=None)
+
+
+def current():
+    active = _active.get()
+    return active[0] if active else None
+
+
+@contextmanager
+def excluded_transfer():
+    active = _active.get()
+    if active is None:
+        yield
+        return
+    row, monitor = active
+    monitor.pause()
+    start = time.perf_counter()
+    try:
+        yield
+    finally:
+        row["excluded_transfer_seconds"] += time.perf_counter() - start
+        monitor.resume()
+
+
+@contextmanager
+def artifact(reason, log_dir=Path("logs")):
+    from settings import ENERGY
+
+    with track(
+        "artefacts",
+        dict(ENERGY, device="cpu"),
+        log_dir=log_dir,
+        kind="final",
+        reason=reason,
+    ) as row:
+        yield row
+
+
 def emissions(kwh, intensity):
     return kwh * intensity / 1000
 
@@ -48,13 +88,17 @@ def hardware():
 
 
 @contextmanager
-def track(stage, config, **details):
+def track(stage, config, *, log_dir=Path("logs"), **details):
+    if current() is not None:
+        yield current()
+        return
     uid = uuid.uuid4().hex
-    path = Path("logs") / (uid + ".json")
+    path = log_dir / (uid + ".json")
     device = resolve(config.get("device", "cpu"))
     cpu, ram = hardware()
     cpu = config.get("cpu_model") or cpu
     row = dict(
+        excluded_transfer_seconds=0.0,
         part=None,
         task=None,
         model="shared",
@@ -108,6 +152,7 @@ def track(stage, config, **details):
 
     monitor = Monitor(device)
     row["started"] = time.time()
+    token = _active.set((row, monitor))
     start = time.perf_counter()
     try:
         yield row
@@ -121,7 +166,10 @@ def track(stage, config, **details):
         raise
     finally:
         row["ended"] = time.time()
-        row["seconds"] = time.perf_counter() - start
+        _active.reset(token)
+        row["seconds"] = max(
+            0, time.perf_counter() - start - row["excluded_transfer_seconds"]
+        )
         monitor.stop(row)
         if row.get("watts") and row.get("intensity") is not None:
             row["kwh"] = row["seconds"] * row["watts"] * row.get("pue", 1) / 3600000
