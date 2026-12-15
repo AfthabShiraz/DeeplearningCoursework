@@ -161,6 +161,13 @@ def test_image_repair(local, monkeypatch):
     import downloads
     from PIL import Image
 
+    # The simulated archive holds two tiny images. Keep this fixture independent
+    # of available host storage without changing the real download guard.
+    from types import SimpleNamespace
+
+    monkeypatch.setattr(
+        downloads.shutil, "disk_usage", lambda path: SimpleNamespace(free=6_000_000_000)
+    )
     names = {"data_image/event/1.jpg", "data_image/event/2.jpg"}
     monkeypatch.setattr(downloads, "ensure_splits", lambda *args: names)
     calls = []

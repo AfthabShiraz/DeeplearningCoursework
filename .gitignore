@@ -36,3 +36,7 @@ venv/
 /exports/
 /imports/
 /rebuilt/
+
+/data
+/tuning_results/
+/tuning_checkpoints/

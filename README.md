@@ -110,3 +110,37 @@ Scaling assumes unchanged hardware, run count, epochs and intensity. Plotting is
 Include code, dependencies, README, run configurations and hardware, experiment log, selected checkpoints for both compulsory tasks, predictions, charts, metrics, error analysis and environmental section. Exclude raw archives, the environment and redundant caches. Address design, comparisons, imbalance, extension, limitations and each member's contributions in the 8–10 minute group video. Complete the analysis from real outputs. Do not present synthetic checks as findings.
 
 Credit [Alam et al. (2018)](https://arxiv.org/abs/1805.00713), [Ofli et al. (2020)](https://arxiv.org/abs/2004.04917), [torchvision ResNet18](https://docs.pytorch.org/vision/stable/models/generated/torchvision.models.resnet18.html) and any additional resources used. Keep applicable licences. Document AI assistance in line with Moodle.
+
+## Local A/B development study
+
+Use `CrisisMMD_Experiments.ipynb` from this directory or the commands below. All notebook switches start off. Keep `CrisisMMD.ipynb` and the existing Part C results unchanged. The original test scores have already been viewed. Disclose this second development round and use validation Macro-F1 for every decision. The test split is reserved for the locked evaluation.
+
+The project expects the pinned Hugging Face JSON and image folders under data/. On a new machine use the original full preparation instructions above first, or pass --download --extract to the first paired command. If you have a trusted feature dictionary pass --cache PATH consistently. Text-only screening needs only the pinned JSON files. Keep a single experiment writer. Configure environmental assumptions in settings.py or supplement logs with measured data. Blank values mean unknown energy.
+
+### Suggested order
+
+Run each line separately. Select --parts A or --parts B for one task. Use --device cpu, mps or cuda to override hardware detection.
+
+```sh
+python3 study.py audit
+python3 study.py standalone
+python3 study.py audit training
+python3 study.py text image fusion optimisation imbalance --policy
+python3 study.py shortlist --policy
+python3 study.py train
+python3 study.py evaluate
+```
+
+- Audit alone summarises the text and split overlap. With paired stages it also measures the training image vectors. Standalone compares six TextCNN settings at seed 0. The text stage tests changes within the fusion model. Inspect `audit.json`, `comparison.csv`, individual `history.csv` files and the four plots per run.
+- T1 and T2 run for 20 epochs with and without a validation scheduler. T2 halves Adam's learning rate after two unimproved validations. Choose the higher best validation score, preferring T1 on a tie. Simulate patience 3, 5 and 7 against that curve and take the shortest one retaining the best epoch, otherwise keep all 20 epochs. These single-seed simulations are diagnostic. Use --policy or USE_SAVED_POLICY for a subsequent pass. Without this flag the default is patience 3 with constant learning rate.
+- M0 is the matched fusion reference. M1 normalises URLs, usernames, hashtags and punctuation. M2 and V2 retain words occurring at least twice and three times respectively. M3/E1 use embedding dropout 0.2/0.1. M4 doubles the number of filters. M5 adds masked average pooling. Both use a projection to 192. R0/M9 compare final states and pooled one-layer BiLSTM states in A. I0/I1/I2 compare the original image classifier, normalisation and a deeper head. M6 normalises each modality, M7 projects each to 128 with LayerNorm and ReLU, M8 uses a deeper head with normalisation and dropout. These are compound changes where indicated. Do not attribute an effect to just one component.
+- H1 uses AdamW, H2/LR3 use lower learning rates and H3/D3 raise dropout. B also probes smoothing 0.05/0.1 and inverse frequency powers 0.5/0.75/1 using training labels only. The logged training scores use online minibatch predictions with dropout on. Validation uses evaluation mode. Validation loss is ordinary cross entropy even when training uses another objective.
+- Shortlist runs any missing screens, then tries a combined fusion candidate using positive seed-0 changes, strongest first for incompatible settings. Compare the baseline and best seed-0 candidate over seeds 0, 1 and 2 by mean validation Macro-F1. Compare recurrent pooling separately in A, retaining the same fusion image branch and head. In B choose weighting on the selected fusion architecture. Review the saved shortlist before final training. The original simple baseline remains available even if projected fusion wins.
+- Final training uses compatible completed seeds where available. An interrupted seed restarts from epoch one. Checkpoints and histories are validated before freezing the selection. Run evaluation as a separate command. Its folder includes per-seed predictions, probabilities, confusion matrices for median validation seeds, error examples and summary statistics. Identical completed evaluations are reused. Do not load untrusted local checkpoints.
+- Outputs in tuning_results/ and tuning_checkpoints/ stay separate from original reports and are ignored by Git. Activity logs go to logs/ for the existing impact workflow. Comparison tables include attempt IDs, fitting time, parameter counts and any available energy estimates. Use JSON logs for accounting. Include the full search in your report or mark any omitted exploratory attempts reported=false in their JSON. Never count reused attempts twice. Group exports from the original notebook cover the original study only.
+
+For a text-only check before paired preparation, run `python3 study.py standalone`. This stage and the JSON-only audit read existing local split files. In the full comparison, the same training attempt can appear under several names when inputs, version, device, seed and settings match. Count unique attempt IDs. The delta column uses only a matching M0 run. The text feature magnitudes in metrics.json describe a diagnostic sample of up to 256 validation inputs at the **last** epoch, which can differ from the checkpoint selected by Macro-F1. The text_feature_epoch column identifies this explicitly.
+
+When several changes conflict, the combined candidate retains the one with the strongest validation result. In A, recurrent pooling is shortlisted separately. In B, the ordinary and weighted losses use the same fusion configuration and training budget. Never replace an active shortlist with an older selection before evaluation. Completed trials are local to the code version and input identity in config.json.
+
+The experiments notebook selects a local `cache/hf-features.pt` when present. The local Mac run uses that trusted dictionary with 18,082 vectors. For equivalent CLI runs add `--cache cache/hf-features.pt` to every paired command. The local `cache/hf-features.json` records the encoder version, dictionary SHA-256 and image content hashes. The raw JPEG folder alone is incomplete because some images were processed in temporary batches. Neither file is tracked in Git. Keep the feature dictionary and its metadata together. Full 20-epoch diagnostics and early-stopped screens can take considerably longer on this machine than the initial baseline did on the teammate’s RTX laptop.
