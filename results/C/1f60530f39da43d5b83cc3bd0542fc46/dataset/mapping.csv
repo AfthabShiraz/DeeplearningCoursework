@@ -1,0 +1,7 @@
+split,original_label,label,before,retained
+dev,informative,informative,1407,1407
+dev,not_informative,not_informative,830,830
+test,informative,informative,1373,1373
+test,not_informative,not_informative,864,864
+train,informative,informative,8341,8341
+train,not_informative,not_informative,5267,5267

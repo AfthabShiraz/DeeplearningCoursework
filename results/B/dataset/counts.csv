@@ -1,0 +1,16 @@
+split,label,before,retained
+dev,affected_individuals,117,117
+dev,infrastructure_and_utility_damage,273,273
+dev,not_humanitarian,889,889
+dev,other_relevant_information,605,605
+dev,rescue_volunteering_or_donation_effort,353,353
+test,affected_individuals,132,132
+test,infrastructure_and_utility_damage,338,338
+test,not_humanitarian,849,849
+test,other_relevant_information,578,578
+test,rescue_volunteering_or_donation_effort,340,340
+train,affected_individuals,692,692
+train,infrastructure_and_utility_damage,2039,2039
+train,not_humanitarian,5260,5260
+train,other_relevant_information,3294,3294
+train,rescue_volunteering_or_donation_effort,2323,2323

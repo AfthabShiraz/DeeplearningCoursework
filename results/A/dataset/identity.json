@@ -1,0 +1,1 @@
+{"pairs": "e4f1015a1e9bf429bd5f", "source": "QCRI/CrisisMMD@10a5626ba112ab9c50369c473a2062bcf205d708", "preprocessing": {"tokens": 64, "pad": 0, "unknown": 1, "tokenizer": "lowercase words and punctuation", "image": "ResNet18 IMAGENET1K_V1 prescribed transforms", "features": 512}}

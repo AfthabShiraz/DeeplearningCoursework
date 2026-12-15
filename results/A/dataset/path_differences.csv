@@ -1,0 +1,2 @@
+tweet_id,image_id,split,original_label,label,image
+905274232590004225,905274232590004225_0,train,not_informative,not_informative,data_image/hurricane_harvey/27_8_2017/901671684478029825_0.jpg

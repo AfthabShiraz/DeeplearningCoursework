@@ -1,0 +1,1 @@
+Task B used QCRI/CrisisMMD@10a5626ba112ab9c50369c473a2062bcf205d708 and retained the supplied train, validation and test membership. We merged injured_or_dead_people and missing_or_found_people into affected_individuals, and vehicle_damage into infrastructure_and_utility_damage. Retained counts in split order: 13608, 2237, 2237. All compared models used the same retained pairs.
